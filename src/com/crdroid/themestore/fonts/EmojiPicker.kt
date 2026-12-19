@@ -33,22 +33,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.crdroid.themestore.R
 import com.crdroid.themestore.ThemeStoreActivity
+import com.crdroid.themestore.util.ThemesRepo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.channels.FileChannel
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 class EmojiPickerActivity : ThemeStoreActivity() {
@@ -95,16 +90,11 @@ internal data class EmojiOption(
 internal object EmojiCatalog {
 
     private const val TAG = "EmojiCatalog"
-    private const val BASE_URL =
-        "https://raw.githubusercontent.com/crdroidandroid/android_vendor_themes/17.0/emoji/"
+    private const val DIR = "emoji/"
     private const val INDEX = "emoji.json"
     private const val SUPPORTED_VERSION = 1
-    private const val CONNECT_TIMEOUT_MS = 15_000
-    private const val READ_TIMEOUT_MS = 30_000
     private const val MAX_INDEX_BYTES = 256L * 1024L
     private const val MAX_PREVIEW_BYTES = 2L * 1024L * 1024L
-    private val SAFE_NAME = Regex("[A-Za-z0-9._-]+")
-    private val SHA256 = Regex("[0-9a-fA-F]{64}")
 
     class Entry(
         val id: String,
@@ -115,11 +105,8 @@ internal object EmojiCatalog {
         val preview: String?,
     )
 
-    class DownloadException(message: String) : IOException(message)
-    class ChecksumException(message: String) : IOException(message)
-
     fun fetch(): List<Entry> {
-        val json = JSONObject(String(fetchBytes(INDEX, MAX_INDEX_BYTES), Charsets.UTF_8))
+        val json = JSONObject(String(ThemesRepo.fetchBytes(DIR + INDEX, MAX_INDEX_BYTES), Charsets.UTF_8))
         if (json.optInt("version", 0) > SUPPORTED_VERSION) {
             Log.w(TAG, "Catalog version ${json.optInt("version")} is newer than this build")
         }
@@ -139,11 +126,11 @@ internal object EmojiCatalog {
         val size = o.getLong("size")
         val sha256 = o.getString("sha256")
         val preview = o.optString("preview").takeIf { it.isNotEmpty() }
-        require(SAFE_NAME.matches(id)) { "Bad id $id" }
-        require(SAFE_NAME.matches(file) && !file.startsWith(".")) { "Bad file $file" }
-        require(preview == null || (SAFE_NAME.matches(preview) && !preview.startsWith(".")))
+        require(ThemesRepo.SAFE_NAME.matches(id)) { "Bad id $id" }
+        require(ThemesRepo.isSafeName(file)) { "Bad file $file" }
+        require(preview == null || ThemesRepo.isSafeName(preview))
         require(size in 1..EmojiRepository.MAX_EMOJI_BYTES) { "Bad size $size" }
-        require(SHA256.matches(sha256)) { "Bad sha256" }
+        require(ThemesRepo.SHA256.matches(sha256)) { "Bad sha256" }
         return Entry(id, o.optString("name").ifEmpty { id }, file, size, sha256.lowercase(),
             preview)
     }
@@ -155,92 +142,14 @@ internal object EmojiCatalog {
         return runCatching {
             dir.mkdirs()
             val temp = File(dir, "$name.tmp")
-            temp.writeBytes(fetchBytes(name, MAX_PREVIEW_BYTES))
+            temp.writeBytes(ThemesRepo.fetchBytes(DIR + name, MAX_PREVIEW_BYTES))
             check(temp.renameTo(target))
             target
         }.onFailure { Log.w(TAG, "Preview $name unavailable", it) }.getOrNull()
     }
 
-    fun download(entry: Entry, target: File, onProgress: (Float) -> Unit) {
-        val temp = File(target.parentFile, "${target.name}.part")
-        var done = false
-        try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            var total = 0L
-            open(entry.file).use { conn ->
-                conn.inputStream.use { input ->
-                    FileOutputStream(temp).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var lastReported = -1
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            if (total > entry.size) {
-                                throw ChecksumException("${entry.file} is larger than listed")
-                            }
-                            digest.update(buffer, 0, read)
-                            output.write(buffer, 0, read)
-                            val percent = (total * 100 / entry.size).toInt()
-                            if (percent != lastReported) {
-                                lastReported = percent
-                                onProgress(percent / 100f)
-                            }
-                        }
-                    }
-                }
-            }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (total != entry.size || hash != entry.sha256) {
-                throw ChecksumException("${entry.file} doesn't match the catalog")
-            }
-            if (!temp.renameTo(target)) throw DownloadException("Can't move ${entry.file}")
-            done = true
-        } catch (e: ChecksumException) {
-            throw e
-        } catch (e: DownloadException) {
-            throw e
-        } catch (e: Exception) {
-            throw DownloadException("Download of ${entry.file} failed: $e")
-        } finally {
-            if (!done) temp.delete()
-        }
-    }
-
-    private fun fetchBytes(name: String, limit: Long): ByteArray = open(name).use { conn ->
-        conn.inputStream.use { input ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(16 * 1024)
-            var total = 0L
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                total += read
-                if (total > limit) throw DownloadException("$name exceeds $limit bytes")
-                out.write(buffer, 0, read)
-            }
-            out.toByteArray()
-        }
-    }
-
-    private class Connection(val connection: HttpURLConnection) : Closeable {
-        val inputStream get() = connection.inputStream
-        override fun close() = connection.disconnect()
-    }
-
-    private fun open(name: String): Connection {
-        val conn = URL(BASE_URL + name).openConnection() as HttpURLConnection
-        conn.connectTimeout = CONNECT_TIMEOUT_MS
-        conn.readTimeout = READ_TIMEOUT_MS
-        conn.useCaches = false
-        conn.instanceFollowRedirects = true
-        val code = conn.responseCode
-        if (code != HttpURLConnection.HTTP_OK) {
-            conn.disconnect()
-            throw DownloadException("HTTP $code for $name")
-        }
-        return Connection(conn)
-    }
+    fun download(entry: Entry, target: File, onProgress: (Float) -> Unit) =
+        ThemesRepo.download(DIR + entry.file, entry.size, entry.sha256, target, onProgress)
 }
 
 internal class EmojiFilePreview(
@@ -319,7 +228,7 @@ internal class EmojiRepository(context: Context) {
         hashFile.delete()
         try {
             EmojiCatalog.download(entry, file, onProgress)
-        } catch (e: EmojiCatalog.ChecksumException) {
+        } catch (e: ThemesRepo.ChecksumException) {
             Log.e(TAG, "Emoji download rejected", e)
             return RESULT_CHECKSUM_MISMATCH
         } catch (e: Exception) {

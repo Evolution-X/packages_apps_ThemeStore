@@ -7,6 +7,8 @@
     package="com.crdroid.themestore"
     android:sharedUserId="android.uid.system">
 
+    <uses-permission android:name="android.permission.DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.KILL_UID" />
     <uses-permission android:name="android.permission.UPDATE_FONTS" />
@@ -40,6 +42,11 @@
         <activity
             android:name=".clock.ClockBrowseActivity"
             android:label="@string/themestore_clock_title"
+            android:exported="false" />
+
+        <activity
+            android:name=".signal.SignalIconsActivity"
+            android:label="@string/themestore_signal_title"
             android:exported="false" />
 
     </application>
