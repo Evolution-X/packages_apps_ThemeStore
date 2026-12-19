@@ -48,11 +48,14 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+class OverlayPart(val category: String, val target: String)
+
 class OverlayStyle(
     val id: String,
-    val category: String,
     val catalog: String,
+    val parts: List<OverlayPart>,
     val drawables: List<String>,
+    val themeEngine: Boolean,
     @StringRes val currentLabel: Int,
     @StringRes val footer: Int,
 )
@@ -78,15 +81,20 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
 
     private val dir = style.catalog + "/"
 
-    class Entry(
-        val id: String,
-        val name: String,
+    class Apk(
         val packageName: String,
+        val category: String,
+        val target: String,
         val versionCode: Long,
         val file: String,
         val size: Long,
         val sha256: String,
     )
+
+    class Entry(val id: String, val name: String, val apks: List<Apk>) {
+        val packageName get() = apks.first().packageName
+        val size get() = apks.sumOf { it.size }
+    }
 
     fun fetch(): List<Entry> {
         val bytes = ThemesRepo.fetchBytes(dir + style.catalog + ".json", MAX_INDEX_BYTES)
@@ -100,25 +108,50 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
             runCatching { parse(array.getJSONObject(i)) }
                 .onFailure { Log.w(TAG, "Skipping catalog entry $i", it) }
                 .getOrNull()
-                ?.takeIf { seen.add(it.packageName) }
+                ?.takeIf { entry -> entry.apks.all { seen.add(it.packageName) } }
         }
     }
 
     private fun parse(o: JSONObject): Entry {
         val id = o.getString("id")
+        require(ThemesRepo.SAFE_NAME.matches(id)) { "Bad id $id" }
+        val overlays = o.optJSONArray("overlays")
+        val apks = if (overlays == null) {
+            listOf(parseApk(o, style.parts.first()))
+        } else {
+            (0 until overlays.length()).map { i ->
+                val a = overlays.getJSONObject(i)
+                val category = a.getString("category")
+                val part = style.parts.firstOrNull { it.category == category }
+                requireNotNull(part) { "Bad category $category" }
+                require(a.optString("target", part.target) == part.target) { "Bad target" }
+                parseApk(a, part)
+            }
+        }
+        require(apks.distinctBy { it.category }.size == apks.size) { "Duplicate category" }
+        val order = style.parts.map { it.category }
+        val sorted = apks.sortedBy { order.indexOf(it.category) }
+        require(sorted.firstOrNull()?.category == order.first()) { "No main overlay" }
+        val prefix = sorted.first().packageName.substringBeforeLast('.')
+        require(sorted.all { it.packageName.substringBeforeLast('.') == prefix }) {
+            "Overlays of $id don't share a package prefix"
+        }
+        return Entry(id = id, name = o.optString("name").ifEmpty { id }, apks = sorted)
+    }
+
+    private fun parseApk(o: JSONObject, part: OverlayPart): Apk {
         val pkg = o.getString("package")
         val file = o.getString("file")
         val size = o.getLong("size")
         val sha256 = o.getString("sha256")
-        require(ThemesRepo.SAFE_NAME.matches(id)) { "Bad id $id" }
         require(PACKAGE.matches(pkg)) { "Bad package $pkg" }
         require(ThemesRepo.isSafeName(file) && file.endsWith(".apk")) { "Bad file $file" }
         require(size in 1..MAX_APK_BYTES) { "Bad size $size" }
         require(ThemesRepo.SHA256.matches(sha256)) { "Bad sha256" }
-        return Entry(
-            id = id,
-            name = o.optString("name").ifEmpty { id },
+        return Apk(
             packageName = pkg,
+            category = part.category,
+            target = part.target,
             versionCode = o.optLong("versionCode", 1L),
             file = file,
             size = size,
@@ -126,8 +159,8 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
         )
     }
 
-    fun download(entry: Entry, target: File) =
-        ThemesRepo.download(dir + entry.file, entry.size, entry.sha256, target)
+    fun download(apk: Apk, target: File) =
+        ThemesRepo.download(dir + apk.file, apk.size, apk.sha256, target)
 
     private companion object {
         const val TAG = "OverlayCatalog"
@@ -142,7 +175,10 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
 
     private val context = context.applicationContext
     private val catalog = OverlayCatalog(style)
-    private val engineKeys = listOf(style.id, "statusbar_" + style.id, style.category)
+    private val main = style.parts.first()
+    val defaultKey: String = main.target
+    private val engineKeys = style.parts.map { it.category } +
+        if (style.themeEngine) listOf(style.id, "statusbar_" + style.id) else emptyList()
     private val pm = this.context.packageManager
     private val themeUtils = ThemeUtils.getInstance(this.context)
     private val previewDir = File(this.context.cacheDir, style.id + "_previews")
@@ -150,16 +186,32 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
 
     fun fetchCatalog(): List<OverlayCatalog.Entry> = catalog.fetch()
 
-    fun installed(): List<String> = themeUtils.getOverlayPackagesForCategory(style.category, TARGET)
+    fun installed(): List<String> =
+        themeUtils.getOverlayPackagesForCategory(main.category, main.target)
 
     fun applied(): String {
-        val themes = readThemeEngine()?.optJSONObject(CATEGORY_THEMES) ?: return TARGET
+        if (!style.themeEngine) {
+            return themeUtils.getOverlayInfos(main.category, main.target)
+                .firstOrNull { it.isEnabled }?.packageName ?: defaultKey
+        }
+        val themes = readThemeEngine()?.optJSONObject(CATEGORY_THEMES) ?: return defaultKey
         return engineKeys.firstNotNullOfOrNull { key -> themes.optString(key).ifEmpty { null } }
-            ?.takeIf { versionCode(it) != null } ?: TARGET
+            ?.takeIf { versionCode(it) != null } ?: defaultKey
     }
 
+    // Parts of one pack share the package name up to its last segment.
+    private fun packageFor(part: OverlayPart, key: String): String? {
+        if (key == defaultKey) return null
+        if (part === main) return key
+        val prefix = key.substringBeforeLast('.')
+        return themeUtils.getOverlayInfos(part.category, part.target)
+            .firstOrNull { it.packageName.substringBeforeLast('.') == prefix }?.packageName
+    }
+
+    private fun packagesFor(key: String) = style.parts.mapNotNull { packageFor(it, key) }
+
     fun label(pkg: String): String {
-        if (pkg == TARGET) return context.getString(R.string.generic_default)
+        if (pkg == defaultKey) return context.getString(R.string.generic_default)
         return runCatching {
             pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString()
         }.getOrDefault(pkg)
@@ -169,15 +221,21 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         pm.getPackageInfo(pkg, 0).longVersionCode
     }.getOrNull()
 
-    fun isRemovable(pkg: String): Boolean = pkg != TARGET && runCatching {
-        pm.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM == 0
-    }.getOrDefault(false)
+    fun isOutdated(entry: OverlayCatalog.Entry): Boolean = entry.apks.any { apk ->
+        (versionCode(apk.packageName) ?: -1L) < apk.versionCode
+    }
 
-    fun icons(pkg: String): List<ImageBitmap>? {
+    fun isRemovable(key: String): Boolean = key != defaultKey && packagesFor(key).all { pkg ->
+        runCatching {
+            pm.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM == 0
+        }.getOrDefault(false)
+    }
+
+    fun icons(key: String): List<ImageBitmap>? {
         val res = runCatching {
-            if (pkg == TARGET) Resources.getSystem() else pm.getResourcesForApplication(pkg)
+            if (key == TARGET_ANDROID) Resources.getSystem() else pm.getResourcesForApplication(key)
         }.getOrNull() ?: return null
-        return render(res, pkg)
+        return runCatching { render(res, key) }.getOrNull()
     }
 
     fun archiveIcons(apk: File): List<ImageBitmap>? = runCatching {
@@ -188,47 +246,59 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         render(pm.getResourcesForApplication(app), info.packageName)
     }.getOrNull()
 
-    fun previewApk(entry: OverlayCatalog.Entry): File = fetch(entry, previewDir)
+    fun previewApk(entry: OverlayCatalog.Entry): File = fetch(entry.apks.first(), previewDir)
 
-    fun isDownloaded(entry: OverlayCatalog.Entry) = apkFile(downloadDir, entry).isComplete(entry)
+    fun isDownloaded(entry: OverlayCatalog.Entry) =
+        entry.apks.all { apkFile(downloadDir, it).isComplete(it) }
 
-    fun download(entry: OverlayCatalog.Entry): File {
-        val target = apkFile(downloadDir, entry)
-        if (target.isComplete(entry)) return target
-        val cached = apkFile(previewDir, entry)
-        if (!cached.isComplete(entry)) return fetch(entry, downloadDir)
-        downloadDir.mkdirs()
-        cached.copyTo(target, overwrite = true)
-        return target
+    fun download(entry: OverlayCatalog.Entry) {
+        entry.apks.forEach { apk ->
+            val target = apkFile(downloadDir, apk)
+            if (target.isComplete(apk)) return@forEach
+            val cached = apkFile(previewDir, apk)
+            if (cached.isComplete(apk)) {
+                downloadDir.mkdirs()
+                cached.copyTo(target, overwrite = true)
+            } else {
+                fetch(apk, downloadDir)
+            }
+        }
     }
 
     fun deleteDownload(entry: OverlayCatalog.Entry) {
-        apkFile(downloadDir, entry).delete()
+        entry.apks.forEach { apkFile(downloadDir, it).delete() }
     }
 
-    fun installSource(entry: OverlayCatalog.Entry): File =
-        apkFile(downloadDir, entry).takeIf { it.isComplete(entry) } ?: fetch(entry, previewDir)
+    fun installSources(entry: OverlayCatalog.Entry): List<Pair<OverlayCatalog.Apk, File>> =
+        entry.apks.map { apk ->
+            apk to (apkFile(downloadDir, apk).takeIf { it.isComplete(apk) }
+                ?: fetch(apk, previewDir))
+        }
 
     fun deleteStaleApks(entries: List<OverlayCatalog.Entry>) {
-        val keep = entries.map { it.sha256 + ".apk" }.toSet()
+        val keep = entries.flatMap { it.apks }.map { it.sha256 + ".apk" }.toSet()
         listOf(previewDir, downloadDir).forEach { dir ->
             dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
         }
     }
 
-    private fun fetch(entry: OverlayCatalog.Entry, dir: File): File {
-        val target = apkFile(dir, entry)
-        if (target.isComplete(entry)) return target
+    private fun fetch(apk: OverlayCatalog.Apk, dir: File): File {
+        val target = apkFile(dir, apk)
+        if (target.isComplete(apk)) return target
         dir.mkdirs()
-        catalog.download(entry, target)
+        catalog.download(apk, target)
         return target
     }
 
-    private fun apkFile(dir: File, entry: OverlayCatalog.Entry) = File(dir, entry.sha256 + ".apk")
+    private fun apkFile(dir: File, apk: OverlayCatalog.Apk) = File(dir, apk.sha256 + ".apk")
 
-    private fun File.isComplete(entry: OverlayCatalog.Entry) = isFile && length() == entry.size
+    private fun File.isComplete(apk: OverlayCatalog.Apk) = isFile && length() == apk.size
 
-    suspend fun install(apk: File, pkg: String): Boolean {
+    suspend fun install(sources: List<Pair<OverlayCatalog.Apk, File>>): Boolean =
+        sources.all { (info, file) -> install(file, info) }
+
+    private suspend fun install(apk: File, info: OverlayCatalog.Apk): Boolean {
+        val pkg = info.packageName
         val installer = pm.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(pkg)
@@ -244,20 +314,24 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
                 session.commit(sender)
             }
         }
-        return ok && awaitOverlay(pkg)
+        return ok && awaitOverlay(info)
     }
 
-    suspend fun uninstall(pkg: String): Boolean =
+    suspend fun uninstall(key: String): Boolean = packagesFor(key).all { pkg ->
         awaitStatus(action("UNINSTALLED"), pkg.hashCode()) { sender ->
             pm.packageInstaller.uninstall(pkg, sender)
         }
+    }
 
-    fun apply(pkg: String): Boolean = try {
-        themeUtils.setOverlayEnabled(style.category, pkg, TARGET)
-        writeThemeEngine(pkg.takeIf { it != TARGET })
+    fun apply(key: String): Boolean = try {
+        style.parts.forEach { part ->
+            themeUtils.setOverlayEnabled(part.category, packageFor(part, key) ?: part.target,
+                part.target)
+        }
+        writeThemeEngine(key.takeIf { style.themeEngine && it != defaultKey })
         true
     } catch (e: Exception) {
-        Log.e(TAG, "Failed to apply $pkg", e)
+        Log.e(TAG, "Failed to apply $key", e)
         false
     }
 
@@ -294,17 +368,17 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
     }
 
     // OverlayManager learns about a new package a moment after the install finishes.
-    private suspend fun awaitOverlay(pkg: String): Boolean {
+    private suspend fun awaitOverlay(apk: OverlayCatalog.Apk): Boolean {
         repeat(OVERLAY_WAIT_STEPS) {
-            if (themeUtils.getOverlayInfos(style.category, TARGET).any { it.packageName == pkg }) {
-                return true
-            }
+            val infos = themeUtils.getOverlayInfos(apk.category, apk.target)
+            if (infos.any { it.packageName == apk.packageName }) return true
             delay(OVERLAY_WAIT_MS)
         }
         return false
     }
 
-    // SystemUI draws these icons through the theme engine, which reads its choice from here.
+    // SystemUI draws signal and Wi-Fi icons through the theme engine, which reads its choice
+    // from here. AxThemeStore also records other overlays there; stale entries are dropped.
     private fun readThemeEngine(): JSONObject? {
         val raw = Settings.Secure.getStringForUser(context.contentResolver, THEME_ENGINE_DATA,
             UserHandle.USER_CURRENT)
@@ -313,9 +387,11 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
     }
 
     private fun writeThemeEngine(pkg: String?) {
-        val json = readThemeEngine() ?: JSONObject()
+        val json = readThemeEngine() ?: if (pkg == null) return else JSONObject()
         val themes = json.optJSONObject(CATEGORY_THEMES) ?: JSONObject()
-        engineKeys.forEach { themes.remove(it) }
+        val stale = engineKeys.filter { themes.has(it) }
+        if (stale.isEmpty() && pkg == null) return
+        stale.forEach { themes.remove(it) }
         if (pkg != null) themes.put(style.id, pkg)
         val keys = themes.keys().asSequence().toList()
         val packages = keys.map { themes.optString(it) }.toSet()
@@ -346,7 +422,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
 
     companion object {
         private const val TAG = "OverlayRepository"
-        const val TARGET = "android"
+        private const val TARGET_ANDROID = "android"
         private const val THEME_ENGINE_DATA = "theme_engine_data"
         private const val CATEGORY_THEMES = "categoryThemes"
         private const val OVERLAY_WAIT_STEPS = 20
@@ -390,7 +466,7 @@ abstract class OverlayStyleViewModel(
     private val previews = Collections.synchronizedMap(HashMap<String, List<ImageBitmap>?>())
     private var catalog: List<OverlayCatalog.Entry>? = null
 
-    internal var applied by mutableStateOf(OverlayRepository.TARGET)
+    internal var applied by mutableStateOf(repo.defaultKey)
         private set
     internal var installed by mutableStateOf<List<OverlayOption>>(emptyList())
         private set
@@ -436,7 +512,6 @@ abstract class OverlayStyleViewModel(
         val (current, list, online) = withContext(Dispatchers.IO) {
             val list = repo.installed().map { pkg ->
                 val entry = byPackage[pkg]
-                val version = repo.versionCode(pkg)
                 OverlayOption(
                     key = pkg,
                     label = entry?.name ?: repo.label(pkg),
@@ -444,7 +519,7 @@ abstract class OverlayStyleViewModel(
                     installed = true,
                     removable = repo.isRemovable(pkg),
                     entry = entry,
-                    updatable = entry != null && version != null && version < entry.versionCode,
+                    updatable = entry != null && repo.isOutdated(entry),
                     downloaded = false,
                 )
             }
@@ -520,10 +595,10 @@ abstract class OverlayStyleViewModel(
     private suspend fun installOption(option: OverlayOption, apply: Boolean): Int? {
         val entry = option.entry
         if (entry != null && (!option.installed || option.updatable)) {
-            val apk = runCatching { repo.installSource(entry) }
-                .onFailure { Log.w(TAG, "Download of ${entry.file} failed", it) }
+            val sources = runCatching { repo.installSources(entry) }
+                .onFailure { Log.w(TAG, "Download of ${entry.id} failed", it) }
                 .getOrNull() ?: return R.string.themestore_download_failed
-            if (!repo.install(apk, entry.packageName)) return R.string.themestore_install_failed
+            if (!repo.install(sources)) return R.string.themestore_install_failed
             repo.deleteDownload(entry)
         }
         if (!apply) return null
@@ -538,7 +613,7 @@ abstract class OverlayStyleViewModel(
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching { repo.download(entry) }
-                    .onFailure { Log.w(TAG, "Download of ${entry.file} failed", it) }
+                    .onFailure { Log.w(TAG, "Download of ${entry.id} failed", it) }
                     .isSuccess
             }
             if (ok) {
@@ -570,7 +645,7 @@ abstract class OverlayStyleViewModel(
         busy = OverlayBusy.Removing(option.key)
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
-                if (option.key == repo.applied()) repo.apply(OverlayRepository.TARGET)
+                if (option.key == repo.applied()) repo.apply(repo.defaultKey)
                 repo.uninstall(option.key)
             }
             if (!ok) {

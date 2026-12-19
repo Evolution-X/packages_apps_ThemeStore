@@ -54,6 +54,11 @@
             android:label="@string/themestore_wifi_title"
             android:exported="false" />
 
+        <activity
+            android:name=".iconpacks.IconPacksActivity"
+            android:label="@string/themestore_iconpack_title"
+            android:exported="false" />
+
     </application>
 
 </manifest>
