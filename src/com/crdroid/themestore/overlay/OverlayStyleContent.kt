@@ -45,8 +45,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,8 +75,17 @@ import com.crdroid.themestore.ui.PreferenceScreen
 import com.crdroid.themestore.ui.PreferenceShapes
 import com.crdroid.themestore.ui.SectionLabel
 
+private val LocalTintPreviews = staticCompositionLocalOf { true }
+
 @Composable
 internal fun OverlayStyleContent(vm: OverlayStyleViewModel) {
+    CompositionLocalProvider(LocalTintPreviews provides vm.style.preview.tinted) {
+        OverlayStyleScreen(vm)
+    }
+}
+
+@Composable
+private fun OverlayStyleScreen(vm: OverlayStyleViewModel) {
     val busy = vm.busy
     val busyLabel = (vm.installed + vm.available).firstOrNull { it.key == busy?.key }?.label
 
@@ -443,7 +454,7 @@ private fun StyleCard(
 
 @Composable
 private fun IconStrip(icons: List<ImageBitmap>?, iconSize: Dp, spacing: Dp) {
-    val tint = LocalContentColor.current
+    val tint = LocalContentColor.current.takeIf { LocalTintPreviews.current }
     Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
         if (icons == null) {
             Spacer(Modifier.size(iconSize))
@@ -453,7 +464,7 @@ private fun IconStrip(icons: List<ImageBitmap>?, iconSize: Dp, spacing: Dp) {
             Image(
                 bitmap = icon,
                 contentDescription = null,
-                colorFilter = ColorFilter.tint(tint),
+                colorFilter = tint?.let { ColorFilter.tint(it) },
                 modifier = Modifier.size(iconSize),
             )
         }

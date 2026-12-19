@@ -64,6 +64,11 @@
             android:label="@string/themestore_battery_title"
             android:exported="false" />
 
+        <activity
+            android:name=".charging.ChargingAnimationsActivity"
+            android:label="@string/themestore_charging_title"
+            android:exported="false" />
+
     </application>
 
 </manifest>

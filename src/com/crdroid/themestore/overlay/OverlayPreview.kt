@@ -7,8 +7,10 @@ package com.crdroid.themestore.overlay
 
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import kotlin.math.max
 
 // Resources of one overlay, falling back to its target's own values.
 class PreviewSource internal constructor(
@@ -24,6 +26,32 @@ class PreviewSource internal constructor(
         return res.getDrawable(id, theme)
     }
 
+    fun bitmap(name: String, size: Int): Bitmap? {
+        val id = res.getIdentifier(name, "drawable", pkg)
+        if (id == 0) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeResource(res, id, opts)
+        var sample = 1
+        while (max(opts.outWidth, opts.outHeight) / (sample * 2) >= size) sample *= 2
+        return BitmapFactory.decodeResource(res, id, BitmapFactory.Options().apply {
+            inSampleSize = sample
+        })
+    }
+
+    // Names of the drawables an array resource refers to.
+    fun drawableArray(name: String): List<String>? {
+        val id = res.getIdentifier(name, "array", pkg)
+        if (id == 0) return null
+        val array = res.obtainTypedArray(id)
+        try {
+            return (0 until array.length()).mapNotNull { i ->
+                array.getResourceId(i, 0).takeIf { it != 0 }?.let { res.getResourceEntryName(it) }
+            }
+        } finally {
+            array.recycle()
+        }
+    }
+
     fun string(name: String): String? = lookup(name, "string") { r, id -> r.getString(id) }
 
     fun integer(name: String): Int? = lookup(name, "integer") { r, id -> r.getInteger(id) }
@@ -37,7 +65,10 @@ class PreviewSource internal constructor(
     }
 }
 
-fun interface OverlayPreview {
+interface OverlayPreview {
+    // Single-color previews are tinted to the content color.
+    val tinted: Boolean get() = true
+
     fun render(source: PreviewSource, size: Int): List<Bitmap>?
 }
 
