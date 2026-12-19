@@ -164,7 +164,7 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
         const val TAG = "OverlayCatalog"
         const val SUPPORTED_VERSION = 1
         const val MAX_INDEX_BYTES = 256L * 1024L
-        const val MAX_APK_BYTES = 4L * 1024L * 1024L
+        const val MAX_APK_BYTES = 16L * 1024L * 1024L
         val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     }
 }
