@@ -15,8 +15,6 @@ import android.content.IntentSender
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.res.Resources
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
@@ -54,7 +52,7 @@ class OverlayStyle(
     val id: String,
     val catalog: String,
     val parts: List<OverlayPart>,
-    val drawables: List<String>,
+    val preview: OverlayPreview,
     val themeEngine: Boolean,
     @StringRes val currentLabel: Int,
     @StringRes val footer: Int,
@@ -184,6 +182,18 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
     private val previewDir = File(this.context.cacheDir, style.id + "_previews")
     private val downloadDir = File(this.context.filesDir, style.id + "_downloads")
 
+    // The target as shipped, without any enabled overlay.
+    private val baseResources: Resources by lazy {
+        if (main.target == TARGET_ANDROID) {
+            Resources.getSystem()
+        } else {
+            val info = pm.getApplicationInfo(main.target, 0)
+            info.overlayPaths = null
+            info.resourceDirs = null
+            pm.getResourcesForApplication(info)
+        }
+    }
+
     fun fetchCatalog(): List<OverlayCatalog.Entry> = catalog.fetch()
 
     fun installed(): List<String> =
@@ -233,7 +243,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
 
     fun icons(key: String): List<ImageBitmap>? {
         val res = runCatching {
-            if (key == TARGET_ANDROID) Resources.getSystem() else pm.getResourcesForApplication(key)
+            if (key == defaultKey) baseResources else pm.getResourcesForApplication(key)
         }.getOrNull() ?: return null
         return runCatching { render(res, key) }.getOrNull()
     }
@@ -408,16 +418,8 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
 
     private fun render(res: Resources, pkg: String): List<ImageBitmap>? {
         val size = (ICON_DP * context.resources.displayMetrics.density).toInt()
-        val theme = res.newTheme().apply { applyStyle(android.R.style.Theme_DeviceDefault, true) }
-        return style.drawables.map { name ->
-            val id = res.getIdentifier(name, "drawable", pkg)
-            if (id == 0) return null
-            val drawable = res.getDrawable(id, theme) ?: return null
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            drawable.setBounds(0, 0, size, size)
-            drawable.draw(Canvas(bitmap))
-            bitmap.asImageBitmap()
-        }
+        val source = PreviewSource(res, pkg, baseResources, main.target)
+        return style.preview.render(source, size)?.map { it.asImageBitmap() }
     }
 
     companion object {
