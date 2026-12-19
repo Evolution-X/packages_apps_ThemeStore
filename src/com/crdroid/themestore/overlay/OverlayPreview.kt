@@ -58,6 +58,10 @@ class PreviewSource internal constructor(
 
     fun bool(name: String): Boolean? = lookup(name, "bool") { r, id -> r.getBoolean(id) }
 
+    fun dimension(name: String): Float? = lookup(name, "dimen") { r, id -> r.getDimension(id) }
+
+    fun float(name: String): Float? = lookup(name, "dimen") { r, id -> r.getFloat(id) }
+
     private fun <T> lookup(name: String, type: String, read: (Resources, Int) -> T): T? {
         res.getIdentifier(name, type, pkg).takeIf { it != 0 }?.let { return read(res, it) }
         base.getIdentifier(name, type, basePkg).takeIf { it != 0 }?.let { return read(base, it) }
