@@ -1,0 +1,58 @@
+//
+// SPDX-FileCopyrightText: crDroid Android Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+android_app {
+    name: "ThemeStore",
+    defaults: [
+        "SettingsLibDefaults",
+    ],
+
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+
+    certificate: "platform",
+    platform_apis: true,
+    privileged: true,
+    system_ext_specific: true,
+
+    required: [
+        "privapp-permissions-themestore",
+    ],
+
+    static_libs: [
+        "SettingsLibCollapsingToolbarBaseActivity",
+        "SettingsLibSettingsTheme",
+        "SpaLib",
+        "androidx.activity_activity",
+        "androidx.compose.animation_animation",
+        "androidx.compose.foundation_foundation",
+        "androidx.compose.material3_material3",
+        "androidx.compose.material_material-icons-extended",
+        "androidx.compose.runtime_runtime",
+        "androidx.compose.ui_ui",
+        "androidx.core_core-ktx",
+        "androidx.lifecycle_lifecycle-viewmodel-ktx",
+        "com.crdroid.apps.resources",
+        "kotlinx-coroutines-android",
+    ],
+
+    optimize: {
+        enabled: true,
+        optimize: true,
+        shrink: true,
+        shrink_resources: true,
+        proguard_flags_files: ["proguard.flags"],
+    },
+
+    kotlincflags: ["-Xjvm-default=all"],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-themestore",
+    system_ext_specific: true,
+    src: "privapp-permissions-themestore.xml",
+    sub_dir: "permissions",
+    filename_from_src: true,
+}

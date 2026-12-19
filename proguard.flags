@@ -1,0 +1,4 @@
+# View models are created reflectively by ViewModelProvider.
+-keep class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
