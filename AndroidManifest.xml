@@ -49,6 +49,11 @@
             android:label="@string/themestore_signal_title"
             android:exported="false" />
 
+        <activity
+            android:name=".wifi.WifiIconsActivity"
+            android:label="@string/themestore_wifi_title"
+            android:exported="false" />
+
     </application>
 
 </manifest>
