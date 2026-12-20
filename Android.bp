@@ -10,6 +10,12 @@ android_app {
     ],
 
     srcs: ["src/**/*.kt"],
+    // Evolver has its own font, emoji, clock and UDFPS pickers.
+    exclude_srcs: [
+        "src/com/crdroid/themestore/clock/**/*.kt",
+        "src/com/crdroid/themestore/fonts/**/*.kt",
+        "src/com/crdroid/themestore/udfps/**/*.kt",
+    ],
     resource_dirs: ["res"],
 
     certificate: "platform",

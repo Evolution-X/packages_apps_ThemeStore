@@ -67,6 +67,7 @@ import com.crdroid.themestore.R
 import com.crdroid.themestore.ui.ActionItem
 import com.crdroid.themestore.ui.ActionRow
 import com.crdroid.themestore.ui.AnimatedSection
+import com.crdroid.themestore.ui.BusyBanner
 import com.crdroid.themestore.ui.ChipTone
 import com.crdroid.themestore.ui.FooterPreference
 import com.crdroid.themestore.ui.LoadingBox
@@ -419,25 +420,6 @@ internal fun RestartBanner(
             ) {
                 Text(action)
             }
-        }
-    }
-}
-
-@Composable
-internal fun BusyBanner(text: String, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = PreferenceShapes.single,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LoadingIndicator(Modifier.size(32.dp))
-            Spacer(Modifier.width(12.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

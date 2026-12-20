@@ -76,10 +76,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.crdroid.themestore.R
-import com.crdroid.themestore.fonts.BusyBanner
 import com.crdroid.themestore.ui.ActionItem
 import com.crdroid.themestore.ui.ActionRow
 import com.crdroid.themestore.ui.AnimatedSection
+import com.crdroid.themestore.ui.BusyBanner
 import com.crdroid.themestore.ui.ConfirmDialog
 import com.crdroid.themestore.ui.FooterPreference
 import com.crdroid.themestore.ui.LoadingBox
