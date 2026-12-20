@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.IntentSender
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.os.UserHandle
 import android.provider.Settings
@@ -367,6 +368,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         val installer = pm.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(pkg)
+        params.installFlags = params.installFlags or PackageManager.INSTALL_DISABLE_VERIFICATION
         val sessionId = runCatching { installer.createSession(params) }
             .onFailure { Log.e(TAG, "Can't create install session for $pkg", it) }
             .getOrNull() ?: return false
