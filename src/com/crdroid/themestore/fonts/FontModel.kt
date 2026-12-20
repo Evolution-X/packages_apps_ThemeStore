@@ -22,8 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.android.internal.util.crdroid.ThemeUtils
-import com.android.internal.util.crdroid.ThemeUtils.FONT_KEY
+import com.android.internal.util.evolution.ThemeUtils
+import com.android.internal.util.evolution.ThemeUtils.FONT_KEY
 import com.crdroid.themestore.R
 import com.crdroid.themestore.util.SystemUtils
 import kotlinx.coroutines.CoroutineScope

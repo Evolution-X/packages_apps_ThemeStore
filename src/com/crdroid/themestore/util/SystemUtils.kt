@@ -9,7 +9,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import com.android.internal.util.crdroid.Utils
+import com.android.internal.util.evolution.Utils
 import com.crdroid.themestore.R
 
 object SystemUtils {
