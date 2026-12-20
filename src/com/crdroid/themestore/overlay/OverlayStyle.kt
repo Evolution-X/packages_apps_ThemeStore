@@ -29,7 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.android.internal.util.crdroid.ThemeUtils
+import com.android.internal.util.evolution.ThemeUtils
 import com.crdroid.themestore.R
 import com.crdroid.themestore.ThemeStoreActivity
 import com.crdroid.themestore.util.ThemesRepo
