@@ -7,6 +7,5 @@
     <privapp-permissions package="com.crdroid.themestore">
         <permission name="android.permission.DELETE_PACKAGES" />
         <permission name="android.permission.INSTALL_PACKAGES" />
-        <permission name="android.permission.UPDATE_FONTS" />
     </privapp-permissions>
 </permissions>
