@@ -188,7 +188,8 @@ private fun OverlayStyleScreen(vm: OverlayStyleViewModel) {
             )
         }
 
-        FooterPreference(text = stringResource(vm.style.footer))
+        // The text is shared with crDroid, but the styles come from our repository.
+        FooterPreference(text = stringResource(vm.style.footer).replace("crDroid", "Evolution X"))
     }
 }
 
