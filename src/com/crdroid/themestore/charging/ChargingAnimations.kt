@@ -6,11 +6,14 @@
 package com.crdroid.themestore.charging
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.UserHandle
+import android.provider.Settings
 import com.crdroid.themestore.R
 import com.crdroid.themestore.overlay.OverlayPart
 import com.crdroid.themestore.overlay.OverlayPreview
@@ -29,7 +32,14 @@ private val STYLE = OverlayStyle(
     themeEngine = false,
     currentLabel = R.string.themestore_charging_current,
     footer = R.string.themestore_charging_footer,
+    onApplied = ::resetPlugAnimation,
 )
+
+// SystemUI plays a drawn plug-in animation picked in Evolver before it looks at the overlays.
+private fun resetPlugAnimation(context: Context) {
+    Settings.System.putIntForUser(context.contentResolver, "charging_plug_animation", 0,
+        UserHandle.USER_CURRENT)
+}
 
 class ChargingAnimationsActivity : OverlayStyleActivity() {
     override val viewModelClass = ChargingAnimationsViewModel::class.java
