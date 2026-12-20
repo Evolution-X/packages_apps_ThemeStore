@@ -59,6 +59,8 @@ class OverlayStyle(
     // Large overlays are only fetched for a preview once the user downloads them; until then
     // the catalog may list a preview image.
     val fetchPreviews: Boolean = true,
+    // Runs after one of the overlays, not the default, has been applied.
+    val onApplied: (Context) -> Unit = {},
 )
 
 abstract class OverlayStyleActivity : ThemeStoreActivity() {
@@ -394,6 +396,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
                 part.target)
         }
         writeThemeEngine(key.takeIf { style.themeEngine && it != defaultKey })
+        if (key != defaultKey) style.onApplied(context)
         true
     } catch (e: Exception) {
         Log.e(TAG, "Failed to apply $key", e)
