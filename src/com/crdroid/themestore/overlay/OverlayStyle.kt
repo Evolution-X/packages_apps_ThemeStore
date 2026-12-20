@@ -56,6 +56,9 @@ class OverlayStyle(
     val themeEngine: Boolean,
     @StringRes val currentLabel: Int,
     @StringRes val footer: Int,
+    // Large overlays are only fetched for a preview once the user downloads them; until then
+    // the catalog may list a preview image.
+    val fetchPreviews: Boolean = true,
 )
 
 abstract class OverlayStyleActivity : ThemeStoreActivity() {
@@ -89,7 +92,9 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
         val sha256: String,
     )
 
-    class Entry(val id: String, val name: String, val apks: List<Apk>) {
+    class Image(val file: String, val size: Long, val sha256: String)
+
+    class Entry(val id: String, val name: String, val apks: List<Apk>, val preview: Image?) {
         val packageName get() = apks.first().packageName
         val size get() = apks.sumOf { it.size }
     }
@@ -134,7 +139,18 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
         require(sorted.all { it.packageName.substringBeforeLast('.') == prefix }) {
             "Overlays of $id don't share a package prefix"
         }
-        return Entry(id = id, name = o.optString("name").ifEmpty { id }, apks = sorted)
+        return Entry(id = id, name = o.optString("name").ifEmpty { id }, apks = sorted,
+            preview = o.optJSONObject("preview")?.let(::parseImage))
+    }
+
+    private fun parseImage(o: JSONObject): Image {
+        val file = o.getString("file")
+        val size = o.getLong("size")
+        val sha256 = o.getString("sha256")
+        require(ThemesRepo.isSafeName(file) && file.endsWith(".webp")) { "Bad preview $file" }
+        require(size in 1..MAX_PREVIEW_BYTES) { "Bad preview size $size" }
+        require(ThemesRepo.SHA256.matches(sha256)) { "Bad preview sha256" }
+        return Image(file, size, sha256.lowercase())
     }
 
     private fun parseApk(o: JSONObject, part: OverlayPart): Apk {
@@ -160,11 +176,15 @@ internal class OverlayCatalog(private val style: OverlayStyle) {
     fun download(apk: Apk, target: File) =
         ThemesRepo.download(dir + apk.file, apk.size, apk.sha256, target)
 
+    fun download(image: Image, target: File) =
+        ThemesRepo.download(dir + image.file, image.size, image.sha256, target)
+
     private companion object {
         const val TAG = "OverlayCatalog"
         const val SUPPORTED_VERSION = 1
         const val MAX_INDEX_BYTES = 256L * 1024L
         const val MAX_APK_BYTES = 16L * 1024L * 1024L
+        const val MAX_PREVIEW_BYTES = 512L * 1024L
         val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     }
 }
@@ -245,18 +265,52 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         val res = runCatching {
             if (key == defaultKey) baseResources else pm.getResourcesForApplication(key)
         }.getOrNull() ?: return null
-        return runCatching { render(res, key) }.getOrNull()
+        return runCatching { render(source(res, key)) }.getOrNull()
     }
 
     fun archiveIcons(apk: File): List<ImageBitmap>? = runCatching {
+        archiveSource(apk)?.let(::render)
+    }.getOrNull()
+
+    fun imageIcons(entry: OverlayCatalog.Entry): List<ImageBitmap>? {
+        val image = entry.preview ?: return null
+        val file = File(previewDir, image.sha256 + ".webp")
+        if (!(file.isFile && file.length() == image.size)) {
+            previewDir.mkdirs()
+            catalog.download(image, file)
+        }
+        val bitmap = decodeSampled(file, previewSize()) ?: return null
+        return style.preview.still(bitmap, previewSize())?.map { it.asImageBitmap() }
+    }
+
+    fun animation(option: OverlayOption): PreviewAnimation? = runCatching {
+        val source = if (option.key == defaultKey) {
+            source(baseResources, defaultKey)
+        } else if (option.installed) {
+            source(pm.getResourcesForApplication(option.key), option.key)
+        } else {
+            option.entry?.let { previewApk(it, fetch = false) }?.let(::archiveSource)
+        }
+        source?.let(style.preview::animation)
+    }.getOrNull()
+
+    private fun archiveSource(apk: File): PreviewSource? {
         val info = pm.getPackageArchiveInfo(apk.path, 0) ?: return null
         val app = info.applicationInfo ?: return null
         app.sourceDir = apk.path
         app.publicSourceDir = apk.path
-        render(pm.getResourcesForApplication(app), info.packageName)
-    }.getOrNull()
+        return source(pm.getResourcesForApplication(app), info.packageName)
+    }
 
-    fun previewApk(entry: OverlayCatalog.Entry): File = fetch(entry.apks.first(), previewDir)
+    private fun source(res: Resources, pkg: String) =
+        PreviewSource(res, pkg, baseResources, main.target)
+
+    fun previewApk(entry: OverlayCatalog.Entry, fetch: Boolean): File? {
+        val apk = entry.apks.first()
+        listOf(downloadDir, previewDir).map { apkFile(it, apk) }
+            .firstOrNull { it.isComplete(apk) }?.let { return it }
+        return if (fetch) fetch(apk, previewDir) else null
+    }
 
     fun isDownloaded(entry: OverlayCatalog.Entry) =
         entry.apks.all { apkFile(downloadDir, it).isComplete(it) }
@@ -286,7 +340,8 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         }
 
     fun deleteStaleApks(entries: List<OverlayCatalog.Entry>) {
-        val keep = entries.flatMap { it.apks }.map { it.sha256 + ".apk" }.toSet()
+        val keep = entries.flatMap { it.apks }.map { it.sha256 + ".apk" }.toSet() +
+            entries.mapNotNull { it.preview?.sha256?.plus(".webp") }
         listOf(previewDir, downloadDir).forEach { dir ->
             dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
         }
@@ -416,11 +471,11 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
     private fun action(event: String) =
         "com.crdroid.themestore.${style.id.uppercase()}_$event"
 
-    private fun render(res: Resources, pkg: String): List<ImageBitmap>? {
-        val size = (ICON_DP * context.resources.displayMetrics.density).toInt()
-        val source = PreviewSource(res, pkg, baseResources, main.target)
-        return style.preview.render(source, size)?.map { it.asImageBitmap() }
-    }
+    private fun render(source: PreviewSource): List<ImageBitmap>? =
+        style.preview.render(source, previewSize())?.map { it.asImageBitmap() }
+
+    private fun previewSize() =
+        (ICON_DP * style.preview.scale * context.resources.displayMetrics.density).toInt()
 
     companion object {
         private const val TAG = "OverlayRepository"
@@ -546,14 +601,22 @@ abstract class OverlayStyleViewModel(
     }
 
     private fun loadPreviews() {
-        val pending = available.filter { it.icons == null && it.key !in previews }
+        val pending = available.filter {
+            it.icons == null && it.key !in previews &&
+                (style.fetchPreviews || it.downloaded || it.entry?.preview != null)
+        }
         if (pending.isEmpty()) return
         val gate = Semaphore(PREVIEW_PARALLELISM)
         pending.forEach { option ->
             viewModelScope.launch {
                 val icons = gate.withPermit {
                     withContext(Dispatchers.IO) {
-                        runCatching { repo.archiveIcons(repo.previewApk(option.entry!!)) }
+                        runCatching {
+                            val entry = option.entry!!
+                            val fetch = style.fetchPreviews && entry.preview == null
+                            repo.previewApk(entry, fetch)?.let(repo::archiveIcons)
+                                ?: repo.imageIcons(entry)
+                        }
                             .onFailure { Log.w(TAG, "Preview of ${option.key} unavailable", it) }
                             .getOrNull()
                     }
@@ -627,7 +690,16 @@ abstract class OverlayStyleViewModel(
             }
             busy = null
             rebuild()
+            loadPreviews()
         }
+    }
+
+    // Plays installed or downloaded animations.
+    internal fun player(option: OverlayOption?): (suspend () -> PreviewAnimation?)? {
+        if (option == null || !style.preview.animates) return null
+        if (option.key == repo.defaultKey && !style.preview.animatesTarget) return null
+        if (!option.installed && !option.downloaded) return null
+        return { withContext(Dispatchers.IO) { repo.animation(option) } }
     }
 
     internal fun deleteDownload(option: OverlayOption) {
