@@ -219,6 +219,7 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
 
     fun installed(): List<String> =
         themeUtils.getOverlayPackagesForCategory(main.category, main.target)
+            .filter { versionCode(it) != null }
 
     fun applied(): String {
         if (!style.themeEngine) {
@@ -384,9 +385,14 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
         return ok && awaitOverlay(info)
     }
 
-    suspend fun uninstall(key: String): Boolean = packagesFor(key).all { pkg ->
-        awaitStatus(action("UNINSTALLED"), pkg.hashCode()) { sender ->
-            pm.packageInstaller.uninstall(pkg, sender)
+    suspend fun uninstall(key: String): Boolean {
+        val parts = style.parts.mapNotNull { part -> packageFor(part, key)?.let { part to it } }
+        return parts.all { (part, pkg) ->
+            val ok = awaitStatus(action("UNINSTALLED"), pkg.hashCode()) { sender ->
+                pm.packageInstaller.uninstall(pkg, sender)
+            }
+            if (ok) awaitOverlayGone(part, pkg)
+            ok
         }
     }
 
@@ -442,6 +448,14 @@ internal class OverlayRepository(context: Context, private val style: OverlaySty
             delay(OVERLAY_WAIT_MS)
         }
         return false
+    }
+
+    private suspend fun awaitOverlayGone(part: OverlayPart, pkg: String) {
+        repeat(OVERLAY_WAIT_STEPS) {
+            val infos = themeUtils.getOverlayInfos(part.category, part.target)
+            if (infos.none { it.packageName == pkg }) return
+            delay(OVERLAY_WAIT_MS)
+        }
     }
 
     // SystemUI draws signal and Wi-Fi icons through the theme engine, which reads its choice
