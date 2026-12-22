@@ -27,7 +27,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:singleLine="true"
-        android:fontFamily="@font/ntype82" 
+        android:fontFamily="clock-ntype82" 
         android:textAlignment="center"
         android:format12Hour="h:mm"
         android:format24Hour="H:mm"/>

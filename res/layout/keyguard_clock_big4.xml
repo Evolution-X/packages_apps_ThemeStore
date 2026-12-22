@@ -15,7 +15,7 @@
         android:layout_marginTop="5dp"
         android:textSize="10sp"
         android:textColor="@android:color/white"
-        android:fontFamily="@font/Bebas"
+        android:fontFamily="clock-bebas"
         android:singleLine="true"
         android:textAllCaps="true"
         android:gravity="center"
@@ -30,7 +30,7 @@
         android:layout_marginTop="-7.5dp"
         android:textSize="100dp"
         android:textColor="@android:color/white"
-        android:fontFamily="@font/Bebas"
+        android:fontFamily="clock-bebas"
         android:layout_gravity="center"
         android:format12Hour="hh"
         android:format24Hour="HH"/>
@@ -42,7 +42,7 @@
         android:layout_marginTop="-7.5dp"
         android:textSize="100dp"
         android:textColor="@android:color/white"
-        android:fontFamily="@font/Gobold"
+        android:fontFamily="clock-gobold"
         android:layout_gravity="center"
         android:format12Hour="mm"
         android:format24Hour="mm"/>
